@@ -238,7 +238,11 @@ class SystemOneServing(OpenAIServingDecisions):
             request,
             max_length=max_length,
             image_token_counts=image_token_counts,
-            layout=(self.joint_head_config.get("greenleaf") or {}).get(
+            layout=(
+                self.joint_head_config.get("decision_head")
+                or self.joint_head_config.get("greenleaf")
+                or {}
+            ).get(
                 "layout", "state_first"
             ),
         )

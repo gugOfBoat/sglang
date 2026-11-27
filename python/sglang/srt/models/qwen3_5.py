@@ -2418,8 +2418,17 @@ class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration):
             if joint_head_config is not None:
                 # A Clef checkpoint, whose joint schema head scores every option
                 # of every question from the final hidden states and LM head rows.
-                dims = {k: v for k, v in joint_head_config.items() if k != "greenleaf"}
-                greenleaf = joint_head_config.get("greenleaf") or {}
+                # Head options live under "decision_head" ("greenleaf" in older checkpoints).
+                dims = {
+                    k: v
+                    for k, v in joint_head_config.items()
+                    if k not in ("decision_head", "greenleaf")
+                }
+                greenleaf = (
+                    joint_head_config.get("decision_head")
+                    or joint_head_config.get("greenleaf")
+                    or {}
+                )
                 num_layers = config.text_config.num_hidden_layers
                 n_mix = 0
                 if greenleaf.get("memory_layers_from") is not None:

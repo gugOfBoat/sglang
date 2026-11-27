@@ -1010,9 +1010,9 @@ def handle_model_capability_adjustments(server_args: Any):
                 server_args, "_handle_model_capability_adjustments", **{key: value}
             )
         # Decision checkpoints never decode. Prefill graphs stay off unless
-        # SGLANG_GL_PREFILL_CUDA_GRAPH=1: the breakable runner captures the
+        # SGLANG_DECISION_PREFILL_CUDA_GRAPH=1 (old name SGLANG_GL_PREFILL_CUDA_GRAPH): the breakable runner captures the
         # transformer body and replays the joint schema head eagerly.
-        phases = (Phase.DECODE,) if envs.SGLANG_GL_PREFILL_CUDA_GRAPH.get() else (Phase.DECODE, Phase.PREFILL)
+        phases = (Phase.DECODE,) if envs.SGLANG_DECISION_PREFILL_CUDA_GRAPH.get() else (Phase.DECODE, Phase.PREFILL)
         for phase in phases:
             declare_resolution(
                 server_args,
@@ -1024,7 +1024,7 @@ def handle_model_capability_adjustments(server_args: Any):
         logger.info(
             f"{name} {head} detected: serving /v1/systemone decisions in "
             "embedding mode without radix cache or chunked prefill; prefill CUDA graphs "
-            f"{'on' if envs.SGLANG_GL_PREFILL_CUDA_GRAPH.get() else 'off'}."
+            f"{'on' if envs.SGLANG_DECISION_PREFILL_CUDA_GRAPH.get() else 'off'}."
         )
 
     if (
