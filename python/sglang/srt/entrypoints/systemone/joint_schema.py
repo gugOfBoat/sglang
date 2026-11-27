@@ -50,7 +50,7 @@ _SYSTEM_PROMPT = (
 )
 _SYSTEM = f"<|im_start|>system\n{_SYSTEM_PROMPT}<|im_end|>\n<|im_start|>user\n"
 _PREFIX = f"{_SYSTEM}STATE:\n"
-# GreenLeaf "sandwich": the fields come once before the state and again after
+# Decision-model "sandwich": the fields come once before the state and again after
 # it; the head reads the spans of the second copy, which has seen the state.
 _SANDWICH_PREFIX = f"{_SYSTEM}SCHEMA FIELDS:\n"
 _SANDWICH_STATE = "\nSTATE:\n"

@@ -1,7 +1,8 @@
-"""GreenLeaf: BF16 gate_up GEMM with SiLU*mul fused into the epilogue (Triton, SM120).
+"""Decision model: BF16 gate_up GEMM with SiLU*mul fused into the epilogue (Triton, SM120).
 
-Opt-in with SGLANG_GL_FUSED_SWIGLU=1; used only when the token count is at least
-SGLANG_GL_FUSED_SWIGLU_MIN_M (default 3072). Below that, cuBLAS plus the separate
+Opt-in with SGLANG_DECISION_FUSED_SWIGLU=1; used only when the token count is at least
+SGLANG_DECISION_FUSED_SWIGLU_MIN_M (default 3072). The old names SGLANG_GL_FUSED_SWIGLU
+and SGLANG_GL_FUSED_SWIGLU_MIN_M are still read. Below that, cuBLAS plus the separate
 act_and_mul kernel is faster on an RTX 5090.
 
 The output matches F.linear followed by silu_and_mul bit for bit (measured with
@@ -18,8 +19,10 @@ import torch
 import triton
 import triton.language as tl
 
-_ENABLED = os.environ.get("SGLANG_GL_FUSED_SWIGLU", "0") == "1"
-_MIN_M = int(os.environ.get("SGLANG_GL_FUSED_SWIGLU_MIN_M", "3072"))
+_ENABLED = os.environ.get("SGLANG_DECISION_FUSED_SWIGLU", os.environ.get("SGLANG_GL_FUSED_SWIGLU", "0")) == "1"
+_MIN_M = int(
+    os.environ.get("SGLANG_DECISION_FUSED_SWIGLU_MIN_M", os.environ.get("SGLANG_GL_FUSED_SWIGLU_MIN_M", "3072"))
+)
 
 # Config fixed from the K1 microbench (autotune picked it at every M). Tuning at
 # serve time would re-tune on every new M.

@@ -2424,17 +2424,17 @@ class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration):
                     for k, v in joint_head_config.items()
                     if k not in ("decision_head", "greenleaf")
                 }
-                greenleaf = (
+                head_opts = (
                     joint_head_config.get("decision_head")
                     or joint_head_config.get("greenleaf")
                     or {}
                 )
                 num_layers = config.text_config.num_hidden_layers
                 n_mix = 0
-                if greenleaf.get("memory_layers_from") is not None:
-                    # GreenLeaf memory mix: the outputs of layers first … n-2
+                if head_opts.get("memory_layers_from") is not None:
+                    # Decision-model memory mix: the outputs of layers first … n-2
                     # (0-based), i.e. the inputs of layers first+1 … n-1.
-                    first = math.ceil(greenleaf["memory_layers_from"] * num_layers) - 1
+                    first = math.ceil(head_opts["memory_layers_from"] * num_layers) - 1
                     n_mix = num_layers - 1 - first
                     self.capture_aux_hidden_states = True
                     self.model.set_eagle3_layers_to_capture(
@@ -2443,10 +2443,13 @@ class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration):
                 head = JointSchemaHead(
                     **dims,
                     n_mix=n_mix,
-                    entmax=greenleaf.get("entmax", False),
-                    entmax_alpha_init=greenleaf.get("entmax_alpha_init", 1.01),
-                    ssmax=greenleaf.get("ssmax", False),
-                    entmax_softmax=os.environ.get("GREENLEAF_ENTMAX_SOFTMAX") == "1",
+                    entmax=head_opts.get("entmax", False),
+                    entmax_alpha_init=head_opts.get("entmax_alpha_init", 1.01),
+                    ssmax=head_opts.get("ssmax", False),
+                    entmax_softmax=os.environ.get(
+                        "SGLANG_DECISION_ENTMAX_SOFTMAX", os.environ.get("GREENLEAF_ENTMAX_SOFTMAX")
+                    )
+                    == "1",
                 )
                 # Under tensor parallelism the LM head holds a slice of the
                 # vocabulary, while the head reads the rows of any token: keep
@@ -2626,8 +2629,8 @@ class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration):
                 model.model_path, "joint_head.safetensors", revision=model.revision
             )
         )
-        if self.pooler.head.greenleaf:
-            # FP32 parameters, as GreenLeaf trains and saves its head.
+        if self.pooler.head.decision_ext:
+            # FP32 parameters, as the decision model trains and saves its head.
             self.pooler.head.float()
         self.pooler.head.load_state_dict(state_dict, strict=True)
         self.pooler.head.cache_bf16_weights()

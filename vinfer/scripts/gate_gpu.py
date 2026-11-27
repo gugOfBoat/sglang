@@ -1,7 +1,7 @@
 """Cổng ③ (GPU): server SGLang đã vá cho cùng xác suất với code eval lúc train, trên model thật.
 
   python gate_gpu.py sample  <jsonl Jev> <out.jsonl> [--n 300 --longest 30 --seed 0]
-  python gate_gpu.py ref     <records.jsonl> <release GreenLeaf> <out.jsonl>       # venv code train, cần GPU
+  python gate_gpu.py ref     <records.jsonl> <release model decision> <out.jsonl>       # venv code train, cần GPU
   python gate_gpu.py serve   <records.jsonl> <url> <out.jsonl> [--concurrency 1]   # chỉ cần python3
   python gate_gpu.py compare <ref.jsonl> <sglang.jsonl> [<sglang2.jsonl> ...]
 
@@ -24,7 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-GREENLEAF = Path(os.environ.get("GREENLEAF_SRC", "greenleaf-src"))  # code train GreenLeaf (repo content-safety: training/l2-greenguard/greenleaf)
+# Code train của model decision (repo content-safety). Tên biến cũ GREENLEAF_SRC vẫn đọc.
+TRAIN_SRC = Path(os.environ.get("DECISION_TRAIN_SRC", os.environ.get("GREENLEAF_SRC", "decision-train-src")))
 
 
 def sample(a):
@@ -41,7 +42,7 @@ def sample(a):
 
 def ref(a):
     import torch
-    sys.path.insert(0, str(GREENLEAF))
+    sys.path.insert(0, str(TRAIN_SRC))
     import model.model as module_arch
     from data_loader.jev import to_device
     from data_loader.renderer import Collate, Renderer
@@ -56,7 +57,9 @@ def ref(a):
     head_config, _ = module_arch.read_head_config(a.release)
     renderer = Renderer(a.release, 16384, layout=head_config["layout"])
     dev = torch.device("cuda")
-    model = module_arch.GreenLeafDecisionModel.build(a.release, dev).eval()
+    # lớp model của code train: lớp duy nhất có tên kết thúc bằng DecisionModel
+    (cls,) = [v for k, v in vars(module_arch).items() if k.endswith("DecisionModel") and isinstance(v, type)]
+    model = cls.build(a.release, dev).eval()
     with open(a.out, "w") as f:
         for line in open(a.records):
             r = json.loads(line)
@@ -155,7 +158,7 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p = sub.add_parser("ref"); p.add_argument("records"); p.add_argument("release"); p.add_argument("out")
     p = sub.add_parser("serve"); p.add_argument("records"); p.add_argument("url"); p.add_argument("out")
-    p.add_argument("--concurrency", type=int, default=1); p.add_argument("--model", default="greenguard-9b")
+    p.add_argument("--concurrency", type=int, default=1); p.add_argument("--model", default="vinfer-guard-9b")
     p = sub.add_parser("compare"); p.add_argument("ref"); p.add_argument("others", nargs="+")
     a = ap.parse_args()
     {"sample": sample, "ref": ref, "serve": serve, "compare": compare}[a.cmd](a)

@@ -17,7 +17,8 @@ import types
 from dataclasses import dataclass
 from pathlib import Path
 
-GREENLEAF = Path(os.environ.get("GREENLEAF_SRC", "greenleaf-src"))  # code train GreenLeaf (repo content-safety: training/l2-greenguard/greenleaf)
+# Code train của model decision (repo content-safety). Tên biến cũ GREENLEAF_SRC vẫn đọc.
+TRAIN_SRC = Path(os.environ.get("DECISION_TRAIN_SRC", os.environ.get("GREENLEAF_SRC", "decision-train-src")))
 
 
 def load_sglang(srt: Path):
@@ -72,7 +73,7 @@ def main() -> None:
     a = ap.parse_args()
 
     proto, jsh, js = load_sglang(a.srt)
-    sys.path.insert(0, str(GREENLEAF))
+    sys.path.insert(0, str(TRAIN_SRC))
     from data_loader.jev import LETTERS  # noqa: E402
     from data_loader.renderer import Renderer  # noqa: E402
     from transformers import AutoTokenizer  # noqa: E402

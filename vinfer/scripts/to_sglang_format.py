@@ -1,15 +1,16 @@
-"""Chuyển thư mục release GreenLeaf/GreenGuard (đầu ra export_release.py) sang định dạng SGLang đọc được.
+"""Chuyển thư mục release model decision (đầu ra export_release.py) sang định dạng SGLang đọc được.
 
   python to_sglang_format.py <thư mục release> <thư mục ra>
 
-Release GreenLeaf                         →  thư mục cho SGLang
+Release model decision                    →  thư mục cho SGLang
   config.json (qwen3_5_text, phẳng)       →  config.json: Qwen3_5ForConditionalGeneration, text_config,
                                              language_model_only=true (không dựng vision tower)
   layers.* / embed_tokens / norm          →  model.language_model.*   (tên SGLang map được)
   lexical.weight                          →  lm_head.weight           (SGLang lấy lm_head làm bảng lexical)
   head.* (fp32, lẫn trong shard)          →  joint_head.safetensors   (bỏ tiền tố head.)
-  config.greenleaf.head + joint_head_dims →  joint_head_config.json   (kèm khoá "greenleaf": SGLang chưa vá sẽ
+  config.<khoá head>.head + joint_head_dims → joint_head_config.json (khoá "decision_head": SGLang chưa vá sẽ
                                              báo lỗi khi tạo head thay vì âm thầm cho điểm sai)
+  Khoá head trong release: "decision_head", hoặc "greenleaf" ở release cũ của code train.
   tokenizer + chat_template               →  chép nguyên
   + SHA256SUMS, conversion_info.json
 
@@ -26,7 +27,8 @@ from safetensors.torch import save_file
 
 COPY = ["tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt", "chat_template.jinja",
         "generation_config.json", "LICENSE"]
-TEXT_DROP = {"architectures", "auto_map", "greenleaf"}
+HEAD_KEYS = ("decision_head", "greenleaf")
+TEXT_DROP = {"architectures", "auto_map", *HEAD_KEYS}
 
 
 def backbone_name(k: str) -> str | None:
@@ -51,9 +53,10 @@ def main(src: Path, dst: Path) -> None:
     if dst.exists():
         raise SystemExit(f"{dst} đã có; mỗi version một thư mục, không ghi đè")
     cfg = json.loads((src / "config.json").read_text())
-    if cfg.get("model_type") != "qwen3_5_text" or "greenleaf" not in cfg:
-        raise SystemExit("không phải release GreenLeaf (model_type qwen3_5_text + khoá greenleaf)")
-    gl = cfg["greenleaf"]
+    key = next((k for k in HEAD_KEYS if k in cfg), None)
+    if cfg.get("model_type") != "qwen3_5_text" or key is None:
+        raise SystemExit("không phải release model decision (model_type qwen3_5_text + khoá head)")
+    gl = cfg[key]
     dst.mkdir(parents=True)
 
     text = {k: v for k, v in cfg.items() if k not in TEXT_DROP}
@@ -64,7 +67,7 @@ def main(src: Path, dst: Path) -> None:
 
     head_cfg = {k: v for k, v in gl["head"].items() if k not in ("kind", "clef_dir")}
     (dst / "joint_head_config.json").write_text(
-        json.dumps({**gl["joint_head_dims"], "greenleaf": head_cfg}, indent=2) + "\n")
+        json.dumps({**gl["joint_head_dims"], "decision_head": head_cfg}, indent=2) + "\n")
 
     wm = json.loads((src / "model.safetensors.index.json").read_text())["weight_map"]
     new_map, head, seen = {}, {}, 0

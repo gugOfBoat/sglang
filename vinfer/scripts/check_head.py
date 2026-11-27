@@ -1,6 +1,6 @@
 """Cổng ② phần CPU: head SGLang đã vá cho cùng logit với head lúc train, trên cùng một hidden giả.
 
-  python check_head.py <sglang/srt đã vá> <release GreenLeaf> <thư mục SGLang> <jsonl Jev> [--n 64] [--batch 8]
+  python check_head.py <sglang/srt đã vá> <release model decision> <thư mục SGLang> <jsonl Jev> [--n 64] [--batch 8]
 
 Hai đường nhận đúng một input: hidden cuối và hidden các layer trộn (random, bf16, cố định theo seed),
 input_ids thật của prompt.
@@ -25,7 +25,7 @@ import torch
 from safetensors.torch import load_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_render import GREENLEAF, load_sglang, to_request  # noqa: E402
+from check_render import TRAIN_SRC, load_sglang, to_request  # noqa: E402
 
 
 class _Records:
@@ -39,8 +39,9 @@ class _Records:
 def sglang_head(jsh, sg_dir: Path, num_layers: int):
     """Dựng head như `Qwen3_5ForConditionalGeneration` đã vá, nạp strict, FP32."""
     cfg = json.loads((sg_dir / "joint_head_config.json").read_text())
-    dims = {k: v for k, v in cfg.items() if k != "greenleaf"}
-    gl = cfg.get("greenleaf") or {}
+    # khoá "decision_head"; checkpoint cũ dùng "greenleaf"
+    dims = {k: v for k, v in cfg.items() if k not in ("decision_head", "greenleaf")}
+    gl = cfg.get("decision_head") or cfg.get("greenleaf") or {}
     n_mix = 0
     if gl.get("memory_layers_from") is not None:
         import math
@@ -64,8 +65,8 @@ def variants(head):
     for m in mem_attn(h):
         m.ssmax_beta = None
     out["bỏ ssmax"] = h
-    h = copy.deepcopy(head); h.greenleaf = False; h.bfloat16(); out["head bf16 (không vá fp32)"] = h
-    h = copy.deepcopy(head); h.greenleaf = False; h.memory_mix = None; h.entmax_softmax = True
+    h = copy.deepcopy(head); h.decision_ext = False; h.bfloat16(); out["head bf16 (không vá fp32)"] = h
+    h = copy.deepcopy(head); h.decision_ext = False; h.memory_mix = None; h.entmax_softmax = True
     for m in mem_attn(h):
         m.ssmax_beta = None
     h.bfloat16()
@@ -86,7 +87,7 @@ def main() -> None:
     a = ap.parse_args()
 
     proto, jsh, js = load_sglang(a.srt)
-    sys.path.insert(0, str(GREENLEAF))
+    sys.path.insert(0, str(TRAIN_SRC))
     from data_loader.jev import LETTERS  # noqa: E402
     from data_loader.renderer import Collate, Renderer  # noqa: E402
     from model.head import build_head  # noqa: E402

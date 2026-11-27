@@ -36,17 +36,19 @@ QUESTION_TYPES = ("noul", "choice", "score")
 _MAX_GROUP_TOKENS = 65536
 _MAX_GROUP_SLOTS = 1 << 18
 
-# GreenLeaf-Decision extensions (memory mix, SSMax length scaling, α-entmax),
-# as in GreenLeaf's training head.
+# Decision-model extensions (memory mix, SSMax length scaling, α-entmax),
+# as in the decision model's training head.
 SSMAX_REF_LEN = 1024
 ENTMAX_ITERS = 40
 # How entmax runs: "triton" (one kernel) or "eager" (its kernels launched
-# one by one).
-_ENTMAX_IMPL = os.environ.get("GREENLEAF_ENTMAX_IMPL", "triton")
+# one by one). Old name: GREENLEAF_ENTMAX_IMPL.
+_ENTMAX_IMPL = os.environ.get(
+    "SGLANG_DECISION_ENTMAX_IMPL", os.environ.get("GREENLEAF_ENTMAX_IMPL", "triton")
+)
 
 
 def entmax_bisect(x: torch.Tensor, alpha: torch.Tensor, n_iter: int = ENTMAX_ITERS) -> torch.Tensor:
-    """α-entmax over the last dim by bisection on τ (forward of GreenLeaf's
+    """α-entmax over the last dim by bisection on τ (forward of the training head's
     ``_EntmaxBisect``). x may hold -inf; alpha broadcasts to x[..., :1]."""
     am1 = alpha.expand(*x.shape[:-1], 1) - 1
     z = x * am1
@@ -252,8 +254,8 @@ class JointSchemaHead(nn.Module):
         entmax_softmax: bool = False,
     ) -> None:
         super().__init__()
-        # GreenLeaf runs its head with FP32 parameters under BF16 autocast.
-        self.greenleaf = bool(n_mix or entmax or ssmax)
+        # The decision model runs its head with FP32 parameters under BF16 autocast.
+        self.decision_ext = bool(n_mix or entmax or ssmax)
         self.entmax_softmax = entmax_softmax
         self.hidden_norm = nn.LayerNorm(hidden_size)
         self.memory_projection = nn.Linear(hidden_size, width, bias=False)
@@ -309,7 +311,7 @@ class JointSchemaHead(nn.Module):
         Under BF16 autocast every projection cast its FP32 weight and bias again
         on each call (about 90 cast kernels a forward). The copies made here are
         the same casts, done at load, so the GEMMs see the same bits."""
-        if not self.greenleaf:
+        if not self.decision_ext:
             return
         cross = {id(l.attention) for l in self.evidence_layers}
         cross |= {id(l.multihead_attn) for l in self.layers}
@@ -351,7 +353,7 @@ class JointSchemaHead(nn.Module):
             raise ValueError("memory mix needs the captured layer outputs")
         outputs: List[torch.Tensor] = []
         start = 0
-        with torch.autocast(hidden.device.type, dtype=torch.bfloat16, enabled=self.greenleaf):
+        with torch.autocast(hidden.device.type, dtype=torch.bfloat16, enabled=self.decision_ext):
             for group in _groups(lengths, layouts):
                 group_lengths = [lengths[i] for i in group]
                 end = start + sum(group_lengths)
@@ -375,7 +377,7 @@ class JointSchemaHead(nn.Module):
         output_embedding_weight: torch.Tensor,
         mids: Optional[List[torch.Tensor]] = None,
     ) -> List[torch.Tensor]:
-        if self.greenleaf:
+        if self.decision_ext:
             hidden = hidden.float()
         device, dtype = hidden.device, hidden.dtype
         batch = len(layouts)
@@ -541,7 +543,7 @@ class JointSchemaHead(nn.Module):
             routed = routed + layer.feedforward(layer.feedforward_norm(routed))
 
         base_fields = self.question_projection(question_vectors)
-        if self.greenleaf:
+        if self.decision_ext:
             scores = (routed * base_fields[owner_t]).sum(-1) / math.sqrt(routed.shape[-1])
         else:
             scores = torch.matmul(
@@ -555,7 +557,7 @@ class JointSchemaHead(nn.Module):
         padded_options = routed.new_zeros(num_questions, widest, routed.shape[-1])
         padded_options[owner_t, slot_t] = routed
         weighted = weights.unsqueeze(-1) * padded_options
-        if self.greenleaf:
+        if self.decision_ext:
             weighted = weighted.to(routed.dtype)
         summaries = torch.sum(weighted, dim=1)
         fields = (
@@ -591,7 +593,7 @@ class JointSchemaHead(nn.Module):
         anchor = F.normalize(
             question_vectors + global_vectors[question_request_t], dim=-1
         )
-        if self.greenleaf:
+        if self.decision_ext:
             prior = prior_scale * (F.normalize(lexical, dim=-1) * anchor[owner_t]).sum(-1)
         else:
             prior = prior_scale * torch.matmul(
@@ -629,7 +631,7 @@ def _attention(
     (or from ``queries`` when None), attending within each request.
 
     ``query_memory`` (memory size of each query's request) turns on the
-    module's GreenLeaf SSMax / entmax parameters, if it has them. Exact entmax
+    module's decision-model SSMax / entmax parameters, if it has them. Exact entmax
     runs per request without flash attention; ``entmax_softmax`` replaces it
     by softmax (α ≈ 1)."""
     width = queries.shape[-1]
@@ -685,7 +687,7 @@ def _dense_attention(
     ssmax: Optional[torch.Tensor],
     entmax: Optional[torch.Tensor],
 ) -> torch.Tensor:
-    """Attention per request with explicit logits, as GreenLeaf's training head
+    """Attention per request with explicit logits, as the decision model's training head
     computes it (SSMax on the logits, entmax or softmax). The bounds are host
     lists, so the loop never waits for the GPU."""
     head_dim = query.shape[-1] // heads
@@ -703,7 +705,7 @@ def _dense_attention(
         v = value[k0:k1].view(-1, heads, head_dim).transpose(0, 1)
         s = q @ k.transpose(-1, -2) / math.sqrt(head_dim)
         if ssmax is not None:
-            # n / ref in the logits' dtype, as GreenLeaf computes it, on the host.
+            # n / ref in the logits' dtype, as the training head computes it, on the host.
             ratio = float(torch.tensor(k1 - k0).to(s.dtype)) / SSMAX_REF_LEN
             s = s * ratio ** ssmax.view(heads, 1, 1)
         if alpha is None:
