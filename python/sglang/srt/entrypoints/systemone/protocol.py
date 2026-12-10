@@ -14,7 +14,6 @@ from pydantic import (
     NonNegativeInt,
     ValidationInfo,
     field_validator,
-    model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
 
@@ -49,19 +48,6 @@ class SystemOneNoulCriteria(BaseModel):
 class SystemOneNoulQuestion(_Question):
     type: Literal["noul"]
     criteria: Optional[SystemOneNoulCriteria] = None
-
-    @model_validator(mode="after")
-    def _asks_something(self):
-        criteria = self.criteria or SystemOneNoulCriteria()
-        if all(
-            is_blank_decision_text(value)
-            for value in (self.instructions, criteria.true, criteria.false)
-        ):
-            raise ValueError(
-                "a noul question needs instructions or a true or false "
-                "description to decide on"
-            )
-        return self
 
 
 class SystemOneChoiceQuestion(_Question):
@@ -118,6 +104,25 @@ class SystemOneRequest(BaseModel):
                 f"{info.field_name} is not part of this API, use /v1/decisions for it"
             )
         return value
+
+
+def noul_without_text(request: "SystemOneRequest") -> Optional[str]:
+    """The id of the first noul question with nothing to decide on, or None.
+
+    The published schema leaves a noul question's instructions optional. A joint
+    schema head then decides on the question id, but a head that renders the
+    instructions itself needs them.
+    """
+    for question_id, question in request.questions.items():
+        if not isinstance(question, SystemOneNoulQuestion):
+            continue
+        criteria = question.criteria or SystemOneNoulCriteria()
+        if all(
+            is_blank_decision_text(value)
+            for value in (question.instructions, criteria.true, criteria.false)
+        ):
+            return question_id
+    return None
 
 
 class SystemOneNoulAnswer(BaseModel):

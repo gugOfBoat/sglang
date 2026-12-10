@@ -22,7 +22,10 @@ from sglang.srt.entrypoints.openai.protocol import DecisionRequest
 from sglang.srt.entrypoints.openai.serving_decisions import OpenAIServingDecisions
 from sglang.srt.entrypoints.systemone.joint_schema import encode_joint_schema
 from sglang.srt.entrypoints.systemone.kev import encode_kev
-from sglang.srt.entrypoints.systemone.protocol import SystemOneRequest
+from sglang.srt.entrypoints.systemone.protocol import (
+    SystemOneRequest,
+    noul_without_text,
+)
 from sglang.srt.entrypoints.systemone.serving import SystemOneServing, _read_image
 from sglang.srt.layers.joint_schema_head import (
     LayoutQuestion,
@@ -437,6 +440,34 @@ class TestJointSchemaAnswers(unittest.IsolatedAsyncioTestCase):
                 request = SystemOneRequest(**{**REQUEST, "state": state})
                 response = await _handler(manager).handle_request(request, None)
                 self.assertEqual(response.status_code, 200)
+
+
+    async def test_noul_question_may_leave_out_its_instructions(self):
+        """The published schema makes a noul question's instructions optional: a
+        joint schema head decides on the question id, and other heads refuse it."""
+        bare = {"model": "clef", "state": "Server down", "questions": {
+            "is_urgent": {"type": "noul"},
+            "also": {"type": "noul", "instructions": None, "criteria": {}},
+        }}
+        manager = HeadManager(self.tokenizer)
+        response = await _handler(manager).handle_request(
+            SystemOneRequest(**bare), None
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            list(json.loads(response.body)["answers"]), ["is_urgent", "also"]
+        )
+        # The question id stands in for the missing instructions in the prompt.
+        text = self.tokenizer.decode(manager.requests[0].input_ids)
+        self.assertIn("INSTRUCTION: is_urgent", text)
+        # A head that renders the instructions itself refuses the question, by id.
+        other_head = SimpleNamespace(joint_head_config=None, pointer_head=None)
+        message = SystemOneServing._validate_request(
+            other_head, SystemOneRequest(**bare)
+        )
+        self.assertIn("question 'is_urgent': a noul question needs instructions", message)
+        with_text = {**bare, "questions": {"q": {"type": "noul", "instructions": "Is it?"}}}
+        self.assertIsNone(noul_without_text(SystemOneRequest(**with_text)))
 
 
 def _admission_manager(joint_head_config):

@@ -43,6 +43,7 @@ from sglang.srt.entrypoints.systemone.protocol import (
     SystemOneResponse,
     SystemOneScoreAnswer,
     SystemOneUsage,
+    noul_without_text,
 )
 from sglang.srt.layers.joint_schema_head import max_joint_prompt_tokens
 from sglang.srt.managers.io_struct import EmbeddingReqInput
@@ -80,6 +81,14 @@ class SystemOneServing(OpenAIServingDecisions):
         return self.joint_head_config is not None
 
     def _validate_request(self, request: SystemOneRequest) -> Optional[str]:
+        if self.joint_head_config is None:
+            # Only a joint schema head decides on the question id alone.
+            question_id = noul_without_text(request)
+            if question_id is not None:
+                return (
+                    f"question {question_id!r}: a noul question needs instructions "
+                    "or a true or false description to decide on"
+                )
         if self.joint_head_config is not None or self.pointer_head is not None:
             return self._validate_joint_schema_request(request)
         return (
