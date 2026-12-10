@@ -248,14 +248,17 @@ class TestJointSchemaPrompt(unittest.TestCase):
             ],
         )
 
-    def test_state_is_truncated_to_fit(self):
-        input_ids, questions = self._encode()
-        shorter_ids, shorter = self._encode(max_length=len(input_ids) - 3)
-        self.assertEqual(len(shorter_ids), len(input_ids) - 3)
-        self.assertEqual(
-            [self._text(shorter_ids, q.question_span) for q in shorter],
-            [self._text(input_ids, q.question_span) for q in questions],
-        )
+    def test_state_past_the_limit_is_refused_not_cut(self):
+        input_ids, _ = self._encode()
+        # The prompt that exactly fills the limit is served whole.
+        same_ids, _ = self._encode(max_length=len(input_ids))
+        self.assertEqual(same_ids, input_ids)
+        # One token more than the limit is refused, with where the tokens went.
+        with self.assertRaisesRegex(
+            ValueError, r"context_length_exceeded: the prompt has \d+ tokens, "
+            r"the limit is \d+ \(state \d+, questions \d+ x \d, fixed \d+\)"
+        ):
+            self._encode(max_length=len(input_ids) - 1)
         with self.assertRaisesRegex(ValueError, "before the state"):
             self._encode(max_length=100)
 
@@ -326,7 +329,7 @@ class TestJointSchemaAnswers(unittest.IsolatedAsyncioTestCase):
         url = "http://images.example/chart.png"
         data = _png_bytes(224, 224)
         image = {"url": url, "detail": "high"}
-        request = {**REQUEST, "state": "word " * 5000, "images": [image]}
+        request = {**REQUEST, "state": "word " * 3500, "images": [image]}
         target = "sglang.srt.entrypoints.systemone.serving.get_image_bytes"
         with mock.patch(target, return_value=data) as fetch:
             response = await _handler(manager).handle_request(
@@ -338,7 +341,18 @@ class TestJointSchemaAnswers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(base64.b64decode(forwarded.url.split(",", 1)[1]), data)
         self.assertEqual(forwarded.detail, "high")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(response.body)["usage"]["input_tokens"], 4089)
+        # The image's tokens are in the count, so the prompt is longer than the state.
+        input_tokens = json.loads(response.body)["usage"]["input_tokens"]
+        self.assertGreater(input_tokens, 3500)
+        self.assertLessEqual(input_tokens, 4089)
+        # A state that no longer fits next to the image is refused, not cut.
+        too_long = {**REQUEST, "state": "word " * 5000, "images": [image]}
+        with mock.patch(target, return_value=data):
+            refused = await _handler(HeadManager(self.tokenizer)).handle_request(
+                SystemOneRequest(**too_long), None
+            )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("context_length_exceeded", refused.body.decode())
 
     async def test_refusals(self):
         manager = HeadManager(self.tokenizer)

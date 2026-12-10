@@ -64,8 +64,6 @@ _NOUL_CRITERIA = {
     "true": "The proposition is true or the answer is yes.",
     "false": "The proposition is false or the answer is no.",
 }
-# The default max_length of encode_record and systemone in joint_schema_model.py.
-REFERENCE_MAX_LENGTH = 16384
 
 
 def _render(value: Any) -> str:
@@ -203,12 +201,15 @@ def encode_joint_schema(
         )
     state = _state_ids(tokenizer, _render(request.state))
     budget = max_length - fixed_length
-    if layout == "sandwich" and len(state) > budget:
-        # A guard must read the newest message, at the end of the state:
-        # keep the last tokens.
-        state = state[len(state) - budget :]
-    else:
-        state = state[:budget]
+    if len(state) > budget:
+        # A longer state would lose tokens a guard never reads, and the request
+        # would still answer 200: refuse it and say where the tokens went.
+        copies = 2 if layout == "sandwich" else 1
+        raise ValueError(
+            f"context_length_exceeded: the prompt has {fixed_length + len(state)} "
+            f"tokens, the limit is {max_length} (state {len(state)}, questions "
+            f"{len(schema)} x {copies}, fixed {fixed_length - copies * len(schema)})"
+        )
     offset = len(prefix) + len(state) + len(header)
     input_ids = prefix + state + header + schema + suffix
     layout = pack_decision_layout(
