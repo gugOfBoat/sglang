@@ -106,6 +106,39 @@ class SystemOneRequest(BaseModel):
         return value
 
 
+# Levels of objects and arrays in a state, instructions or criteria value, counting
+# the value inside the innermost one as a level, as the System One API limits them.
+MAX_NESTING_DEPTH = 64
+
+
+def nesting_too_deep(request: "SystemOneRequest") -> Optional[str]:
+    """The name of the first state, instructions or criteria value nested past the
+    limit, or None."""
+    fields = [("state", request.state)]
+    for question_id, question in request.questions.items():
+        fields.append((f"questions.{question_id}.instructions", question.instructions))
+        criteria = question.criteria
+        if isinstance(criteria, SystemOneNoulCriteria):
+            criteria = [criteria.true, criteria.false]
+        elif isinstance(criteria, dict):
+            criteria = list(criteria.values())
+        # Each description is a value of its own, not a level of the criteria.
+        for description in criteria or []:
+            fields.append((f"questions.{question_id}.criteria", description))
+    for name, value in fields:
+        # Walked with a stack, since a value can be as deep as the parser allows.
+        stack = [(value, 1)]
+        while stack:
+            node, depth = stack.pop()
+            if depth > MAX_NESTING_DEPTH:
+                return name
+            if isinstance(node, dict):
+                stack.extend((child, depth + 1) for child in node.values())
+            elif isinstance(node, list):
+                stack.extend((child, depth + 1) for child in node)
+    return None
+
+
 def noul_without_text(request: "SystemOneRequest") -> Optional[str]:
     """The id of the first noul question with nothing to decide on, or None.
 

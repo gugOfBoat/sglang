@@ -470,6 +470,55 @@ class TestJointSchemaAnswers(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(noul_without_text(SystemOneRequest(**with_text)))
 
 
+    async def test_values_nested_past_the_limit_are_refused(self):
+        """State, instructions and criteria hold at most 64 levels, counting the
+        value inside the innermost object as a level."""
+
+        def nested(levels):
+            value = "x"
+            for _ in range(levels - 1):
+                value = {"a": value}
+            return value
+
+        def request(state=None, instructions=None, criteria=None):
+            question = {"type": "choice", "instructions": instructions or "Which?"}
+            question["criteria"] = {"a": criteria, "b": None}
+            return SystemOneRequest(
+                model="clef",
+                state=state or "text",
+                questions={"q": question},
+            )
+
+        fields = {
+            "state": lambda levels: request(state=nested(levels)),
+            "instructions": lambda levels: request(instructions=nested(levels)),
+            "criteria": lambda levels: request(criteria=nested(levels)),
+        }
+        for name, make in fields.items():
+            for levels, status in ((64, 200), (65, 400)):
+                with self.subTest(name, levels=levels):
+                    manager = HeadManager(self.tokenizer)
+                    response = await _handler(manager).handle_request(
+                        make(levels), None
+                    )
+                    self.assertEqual(response.status_code, status)
+                    if status == 400:
+                        message = json.loads(response.body)["message"]
+                        self.assertIn("nested more than 64 levels deep", message)
+                        self.assertIn(name, message)
+                        self.assertEqual(manager.requests, [])
+        # Arrays count too, and the QC case: 64 objects around a string is 65 levels.
+        deep_list = "x"
+        for _ in range(64):
+            deep_list = [deep_list]
+        for body in (deep_list, nested(65)):
+            with self.subTest(kind=type(body).__name__):
+                response = await _handler(HeadManager(self.tokenizer)).handle_request(
+                    request(state=body), None
+                )
+                self.assertEqual(response.status_code, 400)
+
+
 def _admission_manager(joint_head_config):
     manager = TokenizerManager.__new__(TokenizerManager)
     manager.model_config = SimpleNamespace(

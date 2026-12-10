@@ -43,6 +43,8 @@ from sglang.srt.entrypoints.systemone.protocol import (
     SystemOneResponse,
     SystemOneScoreAnswer,
     SystemOneUsage,
+    MAX_NESTING_DEPTH,
+    nesting_too_deep,
     noul_without_text,
 )
 from sglang.srt.layers.joint_schema_head import max_joint_prompt_tokens
@@ -81,6 +83,9 @@ class SystemOneServing(OpenAIServingDecisions):
         return self.joint_head_config is not None
 
     def _validate_request(self, request: SystemOneRequest) -> Optional[str]:
+        field = nesting_too_deep(request)
+        if field is not None:
+            return f"{field} is nested more than {MAX_NESTING_DEPTH} levels deep"
         if self.joint_head_config is None:
             # Only a joint schema head decides on the question id alone.
             question_id = noul_without_text(request)
