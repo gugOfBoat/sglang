@@ -388,6 +388,56 @@ class TestJointSchemaAnswers(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(message, json.loads(response.body)["message"])
         self.assertEqual(manager.requests, [])
 
+    async def test_images_are_refused_unless_sent_in_the_images_field(self):
+        """An image in assets, or an image part inside the state, instructions or
+        criteria, is refused by every model, since nothing reads it. A model
+        without image input also refuses the images field. A state that merely
+        looks like an image part is served."""
+        image_url = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}
+        asset = {"type": "image", "format": "png", "data_base64": "AA"}
+        cases = {
+            "assets": {"assets": {"img1": asset}},
+            "state part": {"state": {"ticket": "broken", "photo": image_url}},
+            "state list": {"state": ["see", image_url]},
+            "instructions": {
+                "questions": {
+                    "q": {"type": "noul", "instructions": image_url},
+                }
+            },
+            "criteria": {
+                "questions": {
+                    "q": {"type": "choice", "criteria": {"a": image_url, "b": None}},
+                }
+            },
+        }
+        multimodal = "reads images only in the images field"
+        text_only = "images require a model served with multimodal input"
+        for name, change in cases.items():
+            for mm, message in ((None, text_only), (PatchCounter(), multimodal)):
+                with self.subTest(name, text_only=mm is None):
+                    manager = HeadManager(self.tokenizer)
+                    manager.mm_processor = mm
+                    request = SystemOneRequest(**{**REQUEST, **change})
+                    response = await _handler(manager).handle_request(request, None)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn(message, json.loads(response.body)["message"])
+                    self.assertEqual(manager.requests, [])
+        # The images field needs image input, and a text-only state is always served.
+        manager = HeadManager(self.tokenizer)
+        manager.mm_processor = None
+        request = SystemOneRequest(**{**REQUEST, "images": [_png(64, 64)]})
+        response = await _handler(manager).handle_request(request, None)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(text_only, json.loads(response.body)["message"])
+        for mm in (None, PatchCounter()):
+            with self.subTest(served=mm is None):
+                manager = HeadManager(self.tokenizer)
+                manager.mm_processor = mm
+                state = {"type": "note", "text": "an image_url field"}
+                request = SystemOneRequest(**{**REQUEST, "state": state})
+                response = await _handler(manager).handle_request(request, None)
+                self.assertEqual(response.status_code, 200)
+
 
 def _admission_manager(joint_head_config):
     manager = TokenizerManager.__new__(TokenizerManager)

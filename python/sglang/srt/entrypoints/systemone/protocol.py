@@ -99,6 +99,10 @@ class SystemOneRequest(BaseModel):
     questions: Dict[str, SystemOneQuestion] = Field(min_length=1)
     # SGLang extension, for chat templates whose reasoning toggle needs a kwarg.
     chat_template_kwargs: Dict[str, Any] = Field(default_factory=dict)
+    # The published schema's media entries. Nothing reads them, so they are
+    # refused by name, since ignoring them would pass an image unread. Hidden
+    # from the schema.
+    assets: SkipJsonSchema[Any] = None
 
     # /v1/decisions fields, which would change the answers if honored or ignored.
     # Declared only to refuse them by name, and hidden from the schema.

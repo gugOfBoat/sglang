@@ -101,8 +101,23 @@ class SystemOneServing(OpenAIServingDecisions):
                 f"model names the LoRA adapter {adapter!r}, which {route} "
                 "does not support"
             )
-        if request.images and self.tokenizer_manager.mm_processor is None:
+        has_image_input = self.tokenizer_manager.mm_processor is not None
+        if request.images and not has_image_input:
             return f"{route} images require a model served with multimodal input"
+        # Only the images field is read, by any model. Media entries and image
+        # parts inside the state or the questions would be ignored or read as
+        # text, so they are refused until something reads them.
+        if (
+            request.assets is not None
+            or _has_image_part(request.state)
+            or _has_image_part([q.model_dump() for q in request.questions.values()])
+        ):
+            if not has_image_input:
+                return f"{route} images require a model served with multimodal input"
+            return (
+                f"{route} reads images only in the images field, not in assets "
+                "or inside the state or the questions"
+            )
         if request.chat_template_kwargs:
             return (
                 f"{route} renders the prompt this checkpoint's "
@@ -588,6 +603,21 @@ def _score_confidence(q: List[float]) -> float:
     spread = math.fsum(p * abs(i - top) for i, p in enumerate(q))
     uniform_spread = math.fsum(abs(i - (n - 1) / 2) for i in range(n)) / n
     return max(0.0, 1 - spread / uniform_spread)
+
+
+def _has_image_part(value: Any) -> bool:
+    """Whether a state or question holds an image part, as an image_url part or
+    a media entry with inline data, anywhere inside its objects and arrays."""
+    if isinstance(value, dict):
+        kind = value.get("type")
+        if kind == "image_url" and "image_url" in value:
+            return True
+        if kind == "image" and ("data_base64" in value or "url" in value):
+            return True
+        return any(_has_image_part(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_image_part(item) for item in value)
+    return False
 
 
 def _read_image(index: int, image: ImageData) -> Tuple[ImageData, Image.Image]:
