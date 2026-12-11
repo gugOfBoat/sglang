@@ -106,8 +106,9 @@ class SystemOneRequest(BaseModel):
         return value
 
 
-# Levels of objects and arrays in a state, instructions or criteria value, counting
-# the value inside the innermost one as a level, as the System One API limits them.
+# Levels of objects and arrays in a state, instructions or criteria value. The value
+# inside the innermost one is not a level: 64 objects around a string are accepted,
+# 65 are refused, as OpenRouter's System One API measures.
 MAX_NESTING_DEPTH = 64
 
 
@@ -127,15 +128,18 @@ def nesting_too_deep(request: "SystemOneRequest") -> Optional[str]:
             fields.append((f"questions.{question_id}.criteria", description))
     for name, value in fields:
         # Walked with a stack, since a value can be as deep as the parser allows.
-        stack = [(value, 1)]
+        stack = [(value, 0)]
         while stack:
             node, depth = stack.pop()
-            if depth > MAX_NESTING_DEPTH:
-                return name
             if isinstance(node, dict):
-                stack.extend((child, depth + 1) for child in node.values())
+                children = node.values()
             elif isinstance(node, list):
-                stack.extend((child, depth + 1) for child in node)
+                children = node
+            else:
+                continue
+            if depth + 1 > MAX_NESTING_DEPTH:
+                return name
+            stack.extend((child, depth + 1) for child in children)
     return None
 
 

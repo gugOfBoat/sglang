@@ -471,12 +471,12 @@ class TestJointSchemaAnswers(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_values_nested_past_the_limit_are_refused(self):
-        """State, instructions and criteria hold at most 64 levels, counting the
-        value inside the innermost object as a level."""
+        """State, instructions and criteria hold at most 64 levels of objects or
+        arrays; the value inside the innermost one is not a level."""
 
         def nested(levels):
             value = "x"
-            for _ in range(levels - 1):
+            for _ in range(levels):
                 value = {"a": value}
             return value
 
@@ -507,9 +507,9 @@ class TestJointSchemaAnswers(unittest.IsolatedAsyncioTestCase):
                         self.assertIn("nested more than 64 levels deep", message)
                         self.assertIn(name, message)
                         self.assertEqual(manager.requests, [])
-        # Arrays count too, and the QC case: 64 objects around a string is 65 levels.
+        # Arrays count too: 65 of them are refused, as are 65 objects.
         deep_list = "x"
-        for _ in range(64):
+        for _ in range(65):
             deep_list = [deep_list]
         for body in (deep_list, nested(65)):
             with self.subTest(kind=type(body).__name__):
