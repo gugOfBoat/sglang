@@ -86,14 +86,13 @@ class SystemOneServing(OpenAIServingDecisions):
         field = nesting_too_deep(request)
         if field is not None:
             return f"{field} is nested more than {MAX_NESTING_DEPTH} levels deep"
-        if self.joint_head_config is None:
-            # Only a joint schema head decides on the question id alone.
-            question_id = noul_without_text(request)
-            if question_id is not None:
-                return (
-                    f"question {question_id!r}: a noul question needs instructions "
-                    "or a true or false description to decide on"
-                )
+        # The reference API (OpenRouter) refuses a noul question with neither
+        # instructions nor criteria, whichever head serves it.
+        question_id = noul_without_text(request)
+        if question_id is not None:
+            return (
+                f"Noul question must have criteria or instructions: {question_id}"
+            )
         if self.joint_head_config is not None or self.pointer_head is not None:
             return self._validate_joint_schema_request(request)
         return (
